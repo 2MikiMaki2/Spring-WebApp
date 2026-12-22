@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { onBeforeRouteLeave } from 'vue-router'
 import { authHeaders, handleUnauthorized } from '../auth.js'
@@ -17,6 +17,13 @@ const userInitial = ref('')
 const saveError = ref('')
 
 let conversationSaved = false
+
+// The AI writes first after this much quiet, at most this many times in a row.
+const NUDGE_DELAY_MS = 30000
+const MAX_NUDGES_IN_A_ROW = 2
+let nudgeTimer = null
+let nudgeRequest = null
+let nudgesInARow = 0
 
 // --- Preferences & user info ---
 
@@ -64,6 +71,8 @@ async function saveConversation() {
 }
 
 async function newChat() {
+  cancelNudge()
+  nudgesInARow = 0
   await saveConversation()
   messages.value = []
   conversationSaved = false
@@ -71,7 +80,64 @@ async function newChat() {
 }
 
 onBeforeRouteLeave(async () => {
+  cancelNudge()
   await saveConversation()
+})
+
+// --- Nudges ---
+
+// Stops the timer, and drops a nudge that is already on its way.
+function cancelNudge() {
+  clearTimeout(nudgeTimer)
+  nudgeTimer = null
+  if (nudgeRequest) {
+    nudgeRequest.abort()
+    nudgeRequest = null
+  }
+}
+
+// Restarts the quiet timer. Only runs when it is the user's turn to write.
+function scheduleNudge() {
+  cancelNudge()
+  if (messages.value.length === 0 || isLoading.value) return
+  if (userInput.value.trim() || document.hidden) return
+  if (nudgesInARow >= MAX_NUDGES_IN_A_ROW) return
+  nudgeTimer = setTimeout(sendNudge, NUDGE_DELAY_MS)
+}
+
+async function sendNudge() {
+  const request = new AbortController()
+  nudgeRequest = request
+
+  try {
+    const response = await fetch(`${BACKEND_URL}/api/chat`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: messages.value, nudge: true }),
+      signal: request.signal,
+    })
+    // The user didn't ask for this message, so a failure stays silent.
+    if (!response.ok) return
+
+    const data = await response.json()
+    if (request.signal.aborted) return
+
+    nudgeRequest = null
+    nudgesInARow++
+    messages.value.push({ role: 'assistant', content: data.reply })
+    scrollToBottom()
+    scheduleNudge()
+  } catch (err) {
+    if (err.name !== 'AbortError') console.error('Nudge error:', err)
+  }
+}
+
+// Typing or switching tabs restarts the wait.
+watch(userInput, scheduleNudge)
+onMounted(() => document.addEventListener('visibilitychange', scheduleNudge))
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', scheduleNudge)
+  cancelNudge()
 })
 
 // --- Send ---
@@ -80,6 +146,9 @@ async function sendMessage() {
   const text = userInput.value.trim()
   if (!text || isLoading.value) return
 
+  cancelNudge()
+  nudgesInARow = 0
+  let replied = false
   messages.value.push({ role: 'user', content: text })
   userInput.value = ''
   isLoading.value = true
@@ -103,6 +172,7 @@ async function sendMessage() {
 
     const data = await response.json()
     messages.value.push({ role: 'assistant', content: data.reply })
+    replied = true
   } catch (err) {
     console.error('Chat error:', err)
     messages.value.push({
@@ -112,6 +182,7 @@ async function sendMessage() {
   } finally {
     isLoading.value = false
     scrollToBottom()
+    if (replied) scheduleNudge()
   }
 }
 

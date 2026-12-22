@@ -143,6 +143,16 @@ def build_system_prompt(language: str, custom_prompt: str) -> str:
     return base
 
 
+# Added after the conversation when the user has gone quiet, so the AI writes
+# first. VoiceChat.vue has its own copy, because voice talks to OpenAI directly.
+NUDGE_PROMPT = (
+    "The user has gone quiet. Write one short message that makes it easy for them to "
+    "jump back in: add a thought or small story, ask an easier question, or bring up "
+    "something related. Stay in the language of the conversation. Don't repeat your "
+    "last question, and don't mention that they went quiet."
+)
+
+
 async def get_user_preferences(user_id: int):
     async with db_pool.acquire() as conn:
         prefs = await conn.fetchrow(
@@ -244,6 +254,8 @@ rate_limiter = RateLimiter()
 RATE_LIMITS = {
     "token": (10, 2),
     "chat": (30, 10),
+    # Counted apart from "chat" so nudges never use up the user's own messages.
+    "nudge": (20, 5),
 }
 
 def check_rate_limit(user, endpoint: str):
@@ -302,6 +314,8 @@ class Message(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[Message]
+    # True when the user has gone quiet and the AI should write first.
+    nudge: bool = False
 
 
 class GoogleAuthRequest(BaseModel):
@@ -705,7 +719,7 @@ async def create_realtime_token(user=Depends(get_current_user)):
 
 @app.post("/api/chat")
 async def chat(request: ChatRequest, user=Depends(get_current_user)):
-    check_rate_limit(user, "chat")
+    check_rate_limit(user, "nudge" if request.nudge else "chat")
     
     if not OPENAI_API_KEY:
         raise HTTPException(status_code=500, detail="OpenAI API key not configured")
@@ -717,6 +731,8 @@ async def chat(request: ChatRequest, user=Depends(get_current_user)):
         {"role": "system", "content": prompt},
         *[m.model_dump() for m in request.messages],
     ]
+    if request.nudge:
+        messages.append({"role": "system", "content": NUDGE_PROMPT})
 
     async with httpx.AsyncClient() as client:
         response = await client.post(
