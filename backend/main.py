@@ -38,6 +38,21 @@ SUPPORTED_LANGUAGES = {
     "Mandarin Chinese": "你好",
 }
 
+# ISO-639-1 codes for the languages above. Keep the two in sync: the voice
+# transcription model uses the code to know which language to expect.
+LANGUAGE_CODES = {
+    "English": "en",
+    "French": "fr",
+    "Serbian": "sr",
+    "Spanish": "es",
+    "German": "de",
+    "Italian": "it",
+    "Portuguese": "pt",
+    "Japanese": "ja",
+    "Korean": "ko",
+    "Mandarin Chinese": "zh",
+}
+
 SUPPORTED_VOICES = [
     "alloy", "ash", "ballad", "coral", "echo",
     "sage", "shimmer", "verse", "marin", "cedar",
@@ -669,6 +684,10 @@ async def create_realtime_token(user=Depends(get_current_user)):
                         "input": {
                             "transcription": {
                                 "model": "gpt-realtime-whisper",
+                                # Without this the model guesses the language
+                                # for each turn, and short or accented speech
+                                # can come out in the wrong one.
+                                "language": LANGUAGE_CODES[prefs["target_language"]],
                             },
                             # Filter background noise before it reaches VAD.
                             # near_field suits headphones/close mics; helps
