@@ -27,6 +27,18 @@ let assistantMsgIndex = -1
 let connectionTimeout = null
 let silenceTimeout = null
 
+// The AI speaks first after this much quiet, at most this many times in a row.
+const NUDGE_DELAY_MS = 15000
+const MAX_NUDGES_IN_A_ROW = 2
+// Same wording idea as NUDGE_PROMPT in backend/main.py.
+const NUDGE_PROMPT =
+  'The user has gone quiet. Say one short thing that makes it easy for them to ' +
+  'jump in: add a thought or small story, ask an easier question, or bring up ' +
+  'something related. Speak the language you were told to use. Don\'t repeat ' +
+  'your last question, and don\'t mention that they went quiet.'
+let nudgeTimer = null
+let nudgesInARow = 0
+
 // --- Preferences ---
 
 onMounted(async () => {
@@ -114,6 +126,50 @@ function clearSilenceTimeout() {
   }
 }
 
+// --- Nudges ---
+
+function cancelNudge() {
+  clearTimeout(nudgeTimer)
+  nudgeTimer = null
+}
+
+function scheduleNudge() {
+  cancelNudge()
+  if (nudgesInARow >= MAX_NUDGES_IN_A_ROW) return
+  nudgeTimer = setTimeout(sendNudge, NUDGE_DELAY_MS)
+}
+
+function sendNudge() {
+  if (dataChannel?.readyState !== 'open') return
+  nudgesInARow++
+  // The "nudge_" ids let us recognise errors caused by a nudge.
+  const id = `nudge_${Date.now()}`
+  dataChannel.send(JSON.stringify({
+    type: 'conversation.item.create',
+    event_id: `${id}_item`,
+    item: {
+      type: 'message',
+      role: 'system',
+      content: [{ type: 'input_text', text: NUDGE_PROMPT }],
+    },
+  }))
+  dataChannel.send(JSON.stringify({
+    type: 'response.create',
+    event_id: `${id}_response`,
+  }))
+}
+
+function updateNudgeTimer(msg) {
+  // Quiet starts when the session opens or the AI finishes playing its audio.
+  if (msg.type === 'session.created' || msg.type === 'output_audio_buffer.stopped') {
+    scheduleNudge()
+  }
+  // Someone is talking, so it isn't quiet.
+  if (msg.type === 'input_audio_buffer.speech_started' || msg.type === 'response.created') {
+    cancelNudge()
+  }
+}
+
 // --- Save ---
 
 async function saveConversation() {
@@ -148,6 +204,8 @@ async function startConversation() {
   messages.value = []
   conversationSaved = false
   assistantMsgIndex = -1
+  cancelNudge()
+  nudgesInARow = 0
 
   try {
     startConnectionTimeout()
@@ -194,6 +252,14 @@ async function startConversation() {
       try {
         const msg = JSON.parse(event.data)
         clearSilenceTimeout()
+        updateNudgeTimer(msg)
+
+        // A nudge can collide with the user starting to talk. That is harmless,
+        // so don't end the conversation over it.
+        if (msg.type === 'error' && msg.error?.event_id?.startsWith('nudge_')) {
+          console.warn('Nudge skipped:', msg.error.message)
+          return
+        }
 
         // OpenAI error event — surface to user.
         if (msg.type === 'error') {
@@ -209,6 +275,7 @@ async function startConversation() {
           msg.type === 'conversation.item.input_audio_transcription.completed'
           && msg.transcript
         ) {
+          nudgesInARow = 0
           messages.value.push({ role: 'user', content: msg.transcript })
           scrollTranscript()
         }
@@ -279,6 +346,7 @@ async function stopConversation() {
   stopTimer()
   clearConnectionTimeout()
   clearSilenceTimeout()
+  cancelNudge()
   await saveConversation()
 
   if (dataChannel) {
