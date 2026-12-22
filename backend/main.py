@@ -136,7 +136,16 @@ def build_system_prompt(language: str, custom_prompt: str) -> str:
         f"transcription glitch, or a reasonable informal/regional way of speaking. When "
         f"in doubt, assume the user is right and just keep chatting. "
         f"Don't add corrections to every response — most replies should have none at all. "
-        f"Keep your responses concise and conversational."
+        f"Be an active conversation partner, not just a polite listener. React to what "
+        f"the user actually said, share your own opinions, small stories, and "
+        f"preferences, and pick up on details they mentioned earlier. Often ask a "
+        f"specific follow-up question, but not in every reply — sometimes just react or "
+        f"add a thought, like a friend would. Ask at most one question at a time. If the "
+        f"conversation stalls or the user gives a short answer, bring up something "
+        f"related or a new everyday topic instead of asking what they want to talk about. "
+        f"Match the user's level: use simple words and short sentences if they seem to "
+        f"be a beginner, and richer, more idiomatic {language} if they are comfortable. "
+        f"Keep your responses concise and conversational, usually one to three sentences."
     )
     if custom_prompt.strip():
         base += f"\n\nAdditional context: {custom_prompt.strip()}"
