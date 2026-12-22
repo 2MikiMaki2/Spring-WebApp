@@ -19,7 +19,7 @@ const saveError = ref('')
 let conversationSaved = false
 
 // The AI writes first after this much quiet, at most this many times in a row.
-const NUDGE_DELAY_MS = 60000
+const NUDGE_DELAY_MS = 30000
 const MAX_NUDGES_IN_A_ROW = 2
 let nudgeTimer = null
 let nudgeRequest = null
