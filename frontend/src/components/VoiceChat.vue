@@ -38,6 +38,7 @@ const NUDGE_PROMPT =
   'your last question, and don\'t mention that they went quiet.'
 let nudgeTimer = null
 let nudgesInARow = 0
+let nudgeItemId = null
 
 // --- Preferences ---
 
@@ -144,10 +145,12 @@ function sendNudge() {
   nudgesInARow++
   // The "nudge_" ids let us recognise errors caused by a nudge.
   const id = `nudge_${Date.now()}`
+  nudgeItemId = id
   dataChannel.send(JSON.stringify({
     type: 'conversation.item.create',
     event_id: `${id}_item`,
     item: {
+      id,
       type: 'message',
       role: 'system',
       content: [{ type: 'input_text', text: NUDGE_PROMPT }],
@@ -159,6 +162,18 @@ function sendNudge() {
   }))
 }
 
+// Takes the nudge instruction back out once it has been used. Otherwise it would
+// stay in the conversation and colour later replies.
+function removeNudgeItem() {
+  if (!nudgeItemId || dataChannel?.readyState !== 'open') return
+  dataChannel.send(JSON.stringify({
+    type: 'conversation.item.delete',
+    event_id: `${nudgeItemId}_delete`,
+    item_id: nudgeItemId,
+  }))
+  nudgeItemId = null
+}
+
 function updateNudgeTimer(msg) {
   // Quiet starts when the session opens or the AI finishes playing its audio.
   if (msg.type === 'session.created' || msg.type === 'output_audio_buffer.stopped') {
@@ -167,6 +182,9 @@ function updateNudgeTimer(msg) {
   // Someone is talking, so it isn't quiet.
   if (msg.type === 'input_audio_buffer.speech_started' || msg.type === 'response.created') {
     cancelNudge()
+  }
+  if (msg.type === 'response.done') {
+    removeNudgeItem()
   }
 }
 
@@ -206,6 +224,7 @@ async function startConversation() {
   assistantMsgIndex = -1
   cancelNudge()
   nudgesInARow = 0
+  nudgeItemId = null
 
   try {
     startConnectionTimeout()
@@ -377,6 +396,7 @@ async function stopConversation() {
 }
 
 onBeforeRouteLeave(async () => {
+  cancelNudge()
   await saveConversation()
 })
 
